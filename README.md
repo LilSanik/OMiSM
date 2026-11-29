@@ -40,7 +40,13 @@ In the original converter, a hardcoded fudge factor was used, which caused chart
 ### 4. Smart Background Selection
 * When difficulties within a mapset use different background images, the converter selects the background from the difficulty with the highest note count.
 
-### 5. 100% Self-Contained Portable Executable
+### 5. Bidirectional Etterna / StepMania (`.sm` / `.ssc`) → osu!mania (`.osz`)
+* **Single Chart Folder / `.sm` / `.ssc`**: Dragging a chart folder converts it into an individual `.osz` package with exact inverse offset compensation.
+* **Full Pack Folder**: Dragging an Etterna/StepMania pack folder packages all charts into a single `<PackName>.osz`, naming each difficulty as `ChartTitle (Credit)` and disambiguating audio/background assets automatically (stray `.osu` files inside Etterna packs are ignored).
+* **BPM Scroll Normalization (SV)**: Charts with BPM changes automatically receive inherited green timing points (`uninherited = 0`) calibrated to the dominant BPM so scroll speed remains constant like Etterna CMod.
+* **Etterna-Accurate Background Detection**: If `#BACKGROUND` is empty, automatically detects `bg`/`background` filenames or classifies images by dimensions (`>= 320x240`, skipping banners/CDTitles) matching Etterna's `Song::TidyUpData` algorithm.
+
+### 6. 100% Self-Contained Portable Executable
 * `bass.dll` is embedded as an embedded resource and extracted dynamically at runtime to temporary storage, allowing the executable to run standalone anywhere without loose DLLs.
 
 ---

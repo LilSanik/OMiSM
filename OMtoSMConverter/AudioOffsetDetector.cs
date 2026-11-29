@@ -123,6 +123,59 @@ namespace OMtoSMConverter
         // ─── Public API ─────────────────────────────────────────────────────────
 
         /// <summary>
+        /// Returns the empirical engine lag (in ms) between osu! (BASS) and StepMania/Arrow Vortex decoding
+        /// for the given audio file, or 0.0 if it cannot be determined.
+        /// </summary>
+        public static double GetEngineLagMs(string audioPath)
+        {
+            try
+            {
+                double lagMs;
+                if (TryGetEngineLag(audioPath, out lagMs))
+                    return lagMs;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[AudioOffsetDetector] Error: " + ex.Message);
+            }
+            return 0.0;
+        }
+
+        /// <summary>
+        /// Returns the empirical engine lag (in ms) when converting FROM Etterna/StepMania TO osu! (BASS).
+        /// Etterna (avcodec) skips the Xing metadata frame on MP3s, leaving only the ~25ms (44.1kHz) / ~23ms (48kHz)
+        /// MDCT encoder+decoder delay plus osu!'s 19ms BASS playback buffer latency.
+        /// </summary>
+        public static double GetEtternaToOsuLagMs(string audioPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(audioPath) || !File.Exists(audioPath))
+                    return 19.0;
+
+                string audioExt = Path.GetExtension(audioPath).ToLowerInvariant();
+                if (audioExt == ".ogg" || audioExt == ".wav" || audioExt == ".flac")
+                    return 19.0;
+
+                int sampleRate = 44100;
+                bool hasXing = false;
+                if (TryInspectMp3(audioPath, out sampleRate, out hasXing))
+                {
+                    if (!hasXing)
+                        return 19.0;
+
+                    double mdctDelayMs = (sampleRate == 48000) ? 23.0 : 25.0;
+                    return mdctDelayMs + 19.0;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[AudioOffsetDetector] Error: " + ex.Message);
+            }
+            return 19.0;
+        }
+
+        /// <summary>
         /// Calculates the StepMania #OFFSET empirically adjusted from the audio file.
         /// </summary>
         /// <param name="audioPath">Path to the audio file (MP3/OGG).</param>

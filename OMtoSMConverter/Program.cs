@@ -21,7 +21,7 @@ namespace OMtoSMConverter
             if (args != null && args.Length > 0)
             {
                 Form1 form = new Form1();
-                form.processOsuFiles(form.foundFiles(args));
+                form.processDroppedPaths(args);
                 return;
             }
 

@@ -162,11 +162,74 @@ namespace OMtoSMConverter
             string[] allDroppedFiles = (string[])data;
             boxInform(allDroppedFiles.Count().ToString() + " files dropped.");
 
-            //Search all directories for files and remove all directories
-            HashSet<string> allFoundFiles = foundFiles(allDroppedFiles);
+            processDroppedPaths(allDroppedFiles);
+        }
 
-            //Begin processing the files
-            processOsuFiles(allFoundFiles);
+        public void processDroppedPaths(string[] allDroppedFiles)
+        {
+            List<string> osuInputs = new List<string>();
+            bool convertedAnySm = false;
+
+            foreach (string path in allDroppedFiles)
+            {
+                if (File.Exists(path))
+                {
+                    if (path.EndsWith(".sm", StringComparison.OrdinalIgnoreCase) ||
+                        path.EndsWith(".ssc", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg));
+                        convertedAnySm = true;
+                    }
+                    else
+                    {
+                        osuInputs.Add(path);
+                    }
+                }
+                else if (Directory.Exists(path))
+                {
+                    bool hasTopSimfile =
+                        Directory.GetFiles(path, "*.sm", SearchOption.TopDirectoryOnly).Length > 0 ||
+                        Directory.GetFiles(path, "*.ssc", SearchOption.TopDirectoryOnly).Length > 0;
+
+                    if (hasTopSimfile)
+                    {
+                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg));
+                        convertedAnySm = true;
+                        continue;
+                    }
+
+                    int nestedSimCount =
+                        Directory.GetFiles(path, "*.sm", SearchOption.AllDirectories).Length +
+                        Directory.GetFiles(path, "*.ssc", SearchOption.AllDirectories).Length;
+
+                    int osuCount =
+                        Directory.GetFiles(path, "*.osu", SearchOption.AllDirectories).Length +
+                        Directory.GetFiles(path, "*.osz", SearchOption.AllDirectories).Length;
+
+                    if (nestedSimCount > 0 && nestedSimCount >= osuCount)
+                    {
+                        SmToOsuConverter.ConvertPack(path, msg => boxInform(msg));
+                        convertedAnySm = true;
+                    }
+                    else
+                    {
+                        osuInputs.Add(path);
+                    }
+                }
+            }
+
+            if (osuInputs.Count > 0)
+            {
+                //Search all directories for files and remove all directories
+                HashSet<string> allFoundFiles = foundFiles(osuInputs.ToArray());
+
+                //Begin processing the files
+                processOsuFiles(allFoundFiles);
+            }
+            else if (convertedAnySm)
+            {
+                boxInform("All conversions complete!");
+            }
         }
         private void fileBeg_dragEnter(object sender, DragEventArgs e)
         {
@@ -217,7 +280,7 @@ namespace OMtoSMConverter
         }
         public void beginInstructions()
         {
-            boxInform("Drag and drop a bunch of .osu / .osz files and folders here!",
+            boxInform("Drag and drop .osu/.osz (to SM) or Etterna charts/packs (to .osz) here!",
             "Press 'e' to clear this status box.",
             "Press 'h' to copy hitsounds");
         }
