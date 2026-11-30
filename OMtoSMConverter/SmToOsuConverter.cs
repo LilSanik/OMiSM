@@ -518,7 +518,8 @@ namespace OMtoSMConverter
                     if (bpm <= 0.0) continue;
 
                     double effectiveBeats = SubtractWarpedBeats(b0, b1);
-                    elapsedMs += effectiveBeats * (60000.0 / bpm);
+                    double msPerBeat = double.Parse((60000.0 / bpm).ToString("0.############", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                    elapsedMs += effectiveBeats * msPerBeat;
                 }
 
                 // Add stops strictly before targetBeat
@@ -600,7 +601,7 @@ namespace OMtoSMConverter
                     string row = rows[r];
                     double beat = m * 4.0 + (4.0 * r) / rowCount;
                     double timeMs = timing.BeatToMs(beat);
-                    int timeInt = (int)Math.Round(timeMs);
+                    int timeInt = (int)timeMs;
 
                     int cols = Math.Min(row.Length, chart.KeyCount);
                     for (int c = 0; c < cols; c++)
@@ -628,7 +629,7 @@ namespace OMtoSMConverter
                         {
                             if (holdActive[c])
                             {
-                                int startInt = (int)Math.Round(holdStartMs[c]);
+                                int startInt = (int)holdStartMs[c];
                                 OsuHitObject ho = new OsuHitObject();
                                 ho.X = x;
                                 ho.Column = c;
@@ -719,8 +720,9 @@ namespace OMtoSMConverter
                         destBgName = StageAsset(srcBg, tempDir, isPack ? chartIdx : 0, copiedAssets, usedDestNames);
                     }
 
-                    // Compute exact osu! start time in ms (inverse of osu! -> SM)
-                    double osuStartMs = (-chart.OffsetSec * 1000.0) - lagMs;
+                    // Compute exact osu! start time in ms (inverse of osu! -> SM), rounded to integer ms
+                    // so osu! TimingPoints and integer HitObjects share the exact same snap grid.
+                    double osuStartMs = Math.Round((-chart.OffsetSec * 1000.0) - lagMs, MidpointRounding.AwayFromZero);
                     TimingCalculator timing = new TimingCalculator(osuStartMs, chart);
                     List<OsuHitObject> hitObjects = ConvertNotes(chart, timing);
 
@@ -738,12 +740,32 @@ namespace OMtoSMConverter
                         if (bv.Value > 0.0 && bv.Value < 100000.0)
                         {
                             OsuTimingPoint tp = new OsuTimingPoint();
-                            tp.TimeMs = timing.BeatToMs(bv.Beat);
+                            tp.TimeMs = Math.Round(timing.BeatToMs(bv.Beat), MidpointRounding.AwayFromZero);
                             tp.MsPerBeat = 60000.0 / bv.Value;
                             tp.Uninherited = true;
                             redTps.Add(tp);
                         }
                     }
+
+                    // Re-anchor osu!'s beat grid after any StepMania #STOPS
+                    foreach (BeatValue s in chart.Stops)
+                    {
+                        if (Math.Abs(s.Value) > 1e-6)
+                        {
+                            double bpmAtStop = GetBpmAtBeat(chart.Bpms, s.Beat);
+                            if (bpmAtStop > 0.0 && bpmAtStop < 100000.0)
+                            {
+                                OsuTimingPoint tp = new OsuTimingPoint();
+                                tp.TimeMs = Math.Round(timing.BeatToMs(s.Beat) + s.Value * 1000.0, MidpointRounding.AwayFromZero);
+                                tp.MsPerBeat = 60000.0 / bpmAtStop;
+                                tp.Uninherited = true;
+                                redTps.Add(tp);
+                            }
+                        }
+                    }
+
+                    redTps.Sort((a, b) => a.TimeMs.CompareTo(b.TimeMs));
+
                     if (redTps.Count == 0)
                     {
                         OsuTimingPoint defTp = new OsuTimingPoint();
@@ -836,6 +858,20 @@ namespace OMtoSMConverter
                 }
                 catch { }
             }
+        }
+
+        private static double GetBpmAtBeat(List<BeatValue> bpms, double beat)
+        {
+            if (bpms == null || bpms.Count == 0) return 120.0;
+            double bpm = bpms[0].Value;
+            for (int i = 0; i < bpms.Count; i++)
+            {
+                if (bpms[i].Beat <= beat + 1e-6)
+                    bpm = bpms[i].Value;
+                else
+                    break;
+            }
+            return bpm;
         }
 
         private static List<OsuTimingPoint> NormalizeBpmTimingPoints(List<OsuTimingPoint> redPoints, int lastNoteTimeMs)
