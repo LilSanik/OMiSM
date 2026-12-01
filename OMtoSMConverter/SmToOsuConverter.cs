@@ -74,9 +74,11 @@ namespace OMtoSMConverter
         /// <summary>
         /// Converts a single StepMania/Etterna chart folder (or .sm/.ssc file) into an individual .osz file.
         /// </summary>
-        public static void ConvertSingleChart(string chartPath, Action<string> log)
+        public static void ConvertSingleChart(string chartPath, Action<string> log, ProgressForm progress = null)
         {
             string chartDir = Directory.Exists(chartPath) ? chartPath : Path.GetDirectoryName(chartPath);
+            if (progress != null) progress.ResetForNewTask(new DirectoryInfo(chartDir).Name, 1);
+
             List<string> simfiles = FindSimfilesInFolder(chartPath);
             if (simfiles.Count == 0)
             {
@@ -104,16 +106,17 @@ namespace OMtoSMConverter
                 ? baseTitle
                 : string.Format("{0} ({1})", baseTitle, credit);
 
-            BuildOsz(charts, oszName, isPack: false, packTitle: baseTitle, log: log);
+            BuildOsz(charts, oszName, isPack: false, packTitle: baseTitle, log: log, progress: progress);
         }
 
         /// <summary>
         /// Converts an entire Etterna/StepMania pack folder into a single .osz where every chart
         /// becomes a difficulty named "ChartTitle (Credit)".
         /// </summary>
-        public static void ConvertPack(string packDir, Action<string> log)
+        public static void ConvertPack(string packDir, Action<string> log, ProgressForm progress = null)
         {
             string packName = new DirectoryInfo(packDir).Name;
+            if (progress != null) progress.ResetForNewTask(packName, 1);
             log(string.Format("Scanning Etterna pack '{0}'...", packName));
 
             List<ParsedChart> allCharts = new List<ParsedChart>();
@@ -124,6 +127,12 @@ namespace OMtoSMConverter
 
             foreach (string subDir in subDirs)
             {
+                if (progress != null && progress.IsCancelled)
+                {
+                    log("Conversion cancelled by user.");
+                    return;
+                }
+
                 List<string> simfiles = FindSimfilesInFolder(subDir);
                 foreach (string sim in simfiles)
                 {
@@ -149,7 +158,7 @@ namespace OMtoSMConverter
             }
 
             log(string.Format("Found {0} charts in pack '{1}'. Packaging into single .osz...", allCharts.Count, packName));
-            BuildOsz(allCharts, packName, isPack: true, packTitle: packName, log: log);
+            BuildOsz(allCharts, packName, isPack: true, packTitle: packName, log: log, progress: progress);
         }
 
         // ─── Simfile Discovery ──────────────────────────────────────────────────
@@ -660,7 +669,8 @@ namespace OMtoSMConverter
             string oszBaseName,
             bool isPack,
             string packTitle,
-            Action<string> log)
+            Action<string> log,
+            ProgressForm progress = null)
         {
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".";
             string safeOszName = Form1.filenameSanitize(oszBaseName).Trim();
@@ -668,8 +678,19 @@ namespace OMtoSMConverter
                 safeOszName = "ConvertedPack";
 
             string oszPath = Path.Combine(exeDir, safeOszName + ".osz");
-            string tempDir = Path.Combine(Path.GetTempPath(), "OMtoSMConverter", "osz_build_" + Guid.NewGuid().ToString("N"));
+            string tempDir = Path.Combine(Path.GetTempPath(), "om_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            if (oszPath.Length > 240)
+            {
+                int maxBase = Math.Max(8, 240 - exeDir.Length - 5);
+                if (safeOszName.Length > maxBase)
+                    safeOszName = safeOszName.Substring(0, maxBase).Trim();
+                oszPath = Path.Combine(exeDir, safeOszName + ".osz");
+            }
             Directory.CreateDirectory(tempDir);
+
+            int totalSteps = charts.Count + 1;
+            if (progress != null)
+                progress.ResetForNewTask(oszBaseName, totalSteps);
 
             try
             {
@@ -690,6 +711,12 @@ namespace OMtoSMConverter
                 int chartIdx = 0;
                 foreach (ParsedChart chart in charts)
                 {
+                    if (progress != null && progress.IsCancelled)
+                    {
+                        log("Conversion cancelled by user.");
+                        return;
+                    }
+
                     chartIdx++;
 
                     // Resolve audio file
@@ -827,14 +854,23 @@ namespace OMtoSMConverter
 
                     string osuFileName = Form1.filenameSanitize(
                         string.Format("{0} - {1} ({2}) [{3}].osu", osuArtist, osuTitle, osuCreator, version));
-                    if (osuFileName.Length > 180)
+                    if (osuFileName.Length > 140 || Path.Combine(tempDir, osuFileName).Length > 240)
                     {
                         osuFileName = Form1.filenameSanitize(string.Format("{0:D3} [{1}].osu", chartIdx, version));
-                        if (osuFileName.Length > 180)
+                        if (osuFileName.Length > 140 || Path.Combine(tempDir, osuFileName).Length > 240)
                             osuFileName = string.Format("chart_{0:D4}.osu", chartIdx);
                     }
 
                     File.WriteAllText(Path.Combine(tempDir, osuFileName), osuContent, Encoding.UTF8);
+
+                    if (progress != null)
+                        progress.ReportProgress(chartIdx, totalSteps, string.Format("Converted chart: {0}", version));
+                }
+
+                if (progress != null && progress.IsCancelled)
+                {
+                    log("Conversion cancelled by user.");
+                    return;
                 }
 
                 if (Directory.GetFiles(tempDir, "*.osu").Length == 0)
@@ -843,10 +879,17 @@ namespace OMtoSMConverter
                     return;
                 }
 
+                if (progress != null)
+                    progress.ReportProgress(charts.Count, totalSteps, "Packaging .osz archive (please wait)...");
+
                 if (File.Exists(oszPath))
                     File.Delete(oszPath);
 
                 ZipFile.CreateFromDirectory(tempDir, oszPath, CompressionLevel.Optimal, false);
+
+                if (progress != null)
+                    progress.ReportProgress(totalSteps, totalSteps, "Completed: " + Path.GetFileName(oszPath));
+
                 log("Created .osz: " + Path.GetFileName(oszPath));
             }
             finally
@@ -1081,6 +1124,14 @@ namespace OMtoSMConverter
 
             string nameNoExt = Path.GetFileNameWithoutExtension(destName);
             string ext = Path.GetExtension(destName);
+
+            int maxNameLen = Math.Max(12, 235 - tempDir.Length - ext.Length);
+            if (nameNoExt.Length > maxNameLen)
+            {
+                nameNoExt = nameNoExt.Substring(0, maxNameLen).Trim();
+                destName = nameNoExt + ext;
+            }
+
             int dup = 2;
             while (usedDestNames.Contains(destName))
             {

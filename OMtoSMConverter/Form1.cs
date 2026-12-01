@@ -48,7 +48,7 @@ namespace OMtoSMConverter
         }
 
         //Stuff that happens
-        public void processOsuFiles(IEnumerable<string> filepaths)
+        public void processOsuFiles(IEnumerable<string> filepaths, ProgressForm progress = null)
         {
             List<Beatmap> allParsed = new List<Beatmap>();
             int count = 0;
@@ -56,6 +56,7 @@ namespace OMtoSMConverter
             //Parse all dropped files that are osu files
             foreach (var filepath in filepaths)
             {
+                if (progress != null && progress.IsCancelled) return;
                 if (filepath.Split('.').Last() == "osu")
                 {
                     Beatmap newParse = Beatmap.getRawOsuFile(filepath);
@@ -71,6 +72,8 @@ namespace OMtoSMConverter
 
             foreach (var mapGroup in mapGroups)
             {
+                if (progress != null && progress.IsCancelled) break;
+
                 var mapBeatmaps = mapGroup.ToList();
                 bool hasMultipleOsu = mapBeatmaps.Count > 1;
 
@@ -81,15 +84,168 @@ namespace OMtoSMConverter
                 // treat as a pack with different songs (Title = Version, Subtitle = Map Title)
                 bool isPackWithDifferentAudios = hasMultipleOsu && (audioGroups.Count > 1);
 
+                string mapName = mapBeatmaps[0].oMetadata.ContainsKey("Title")
+                    ? mapBeatmaps[0].oMetadata["Title"]
+                    : Path.GetFileName(mapGroup.Key);
+
+                if (isPackWithDifferentAudios)
+                {
+                    var groupReps = audioGroups.Select(g => g.First()).ToList();
+                    if (AreRateVariants(groupReps))
+                    {
+                        boxInform("Rate variants detected (>= 98% chart similarity across different audios) in: " + mapName);
+
+                        if (progress != null && !progress.IsDisposed)
+                        {
+                            BaseDiffSelectorForm.SelectionAction action = BaseDiffSelectorForm.SelectionAction.ConvertAll;
+                            int selectedIdx = 0;
+
+                            progress.Invoke(new Action(() =>
+                            {
+                                using (BaseDiffSelectorForm dlg = new BaseDiffSelectorForm(mapName, groupReps))
+                                {
+                                    dlg.ShowDialog(progress);
+                                    action = dlg.Action;
+                                    selectedIdx = dlg.SelectedIndex;
+                                }
+                            }));
+
+                            if (action == BaseDiffSelectorForm.SelectionAction.Cancel)
+                            {
+                                boxInform("Skipped rate mapset: " + mapName);
+                                continue;
+                            }
+                            else if (action == BaseDiffSelectorForm.SelectionAction.ConvertSelected &&
+                                     selectedIdx >= 0 && selectedIdx < audioGroups.Count)
+                            {
+                                audioGroups = new List<IGrouping<string, Beatmap>> { audioGroups[selectedIdx] };
+                                isPackWithDifferentAudios = false;
+                            }
+                        }
+                    }
+                }
+
+                if (progress != null)
+                    progress.ResetForNewTask(mapName, audioGroups.Count);
+
+                int groupIdx = 0;
                 foreach (var audioGroup in audioGroups)
                 {
+                    if (progress != null && progress.IsCancelled) break;
+                    groupIdx++;
                     boxInform("Now processing:", audioGroup.Key);
-                    createSingleSMFile(audioGroup, isPackWithDifferentAudios);
+                    createSingleSMFile(audioGroup, isPackWithDifferentAudios, progress, groupIdx, audioGroups.Count);
                 }
             }
             boxInform("All conversions complete!");
         }
-        public void createSingleSMFile(IEnumerable<Beatmap> diffs, bool isPackWithDifferentAudios = false)
+
+        /// <summary>
+        /// Checks whether a list of beatmaps with different audio files are rate variants
+        /// of the same chart (>= 98% similarity in note column sequence).
+        /// </summary>
+        public static bool AreRateVariants(List<Beatmap> diffs)
+        {
+            if (diffs == null || diffs.Count < 2)
+                return false;
+
+            int keyCount = diffs[0].KeyCount;
+            if (keyCount <= 0 || diffs[0].oHitObjects == null || diffs[0].oHitObjects.Count == 0)
+                return false;
+
+            int[] refSeq = ExtractColumnSequence(diffs[0], keyCount);
+
+            for (int i = 1; i < diffs.Count; i++)
+            {
+                Beatmap b = diffs[i];
+                if (b.KeyCount != keyCount || b.oHitObjects == null || b.oHitObjects.Count == 0)
+                    return false;
+
+                int[] seq = ExtractColumnSequence(b, keyCount);
+                int maxLen = Math.Max(refSeq.Length, seq.Length);
+                int minLen = Math.Min(refSeq.Length, seq.Length);
+                if (minLen < maxLen * 0.98)
+                    return false;
+
+                int maxEdits = (int)Math.Floor(maxLen * 0.02);
+                int dist = ComputeBandedEditDistance(refSeq, seq, maxEdits);
+                double similarity = 1.0 - ((double)dist / maxLen);
+                if (similarity < 0.98)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static int[] ExtractColumnSequence(Beatmap b, int keyCount)
+        {
+            int[] seq = new int[b.oHitObjects.Count];
+            for (int i = 0; i < b.oHitObjects.Count; i++)
+            {
+                int col = (int)Math.Floor(b.oHitObjects[i].Xpos * keyCount / 512.0);
+                if (col < 0) col = 0;
+                if (col >= keyCount) col = keyCount - 1;
+                seq[i] = col;
+            }
+            return seq;
+        }
+
+        private static int ComputeBandedEditDistance(int[] a, int[] b, int maxEdits)
+        {
+            int n = a.Length;
+            int m = b.Length;
+            if (Math.Abs(n - m) > maxEdits)
+                return maxEdits + 1;
+
+            int band = maxEdits + 2;
+            int inf = maxEdits + 100;
+            int[] prev = new int[m + 1];
+            int[] curr = new int[m + 1];
+
+            for (int j = 0; j <= m; j++)
+                prev[j] = (j <= band) ? j : inf;
+
+            for (int i = 1; i <= n; i++)
+            {
+                int jStart = Math.Max(1, i - band);
+                int jEnd = Math.Min(m, i + band);
+
+                for (int j = 0; j <= m; j++)
+                    curr[j] = inf;
+
+                if (i <= band)
+                    curr[0] = i;
+
+                int rowMin = curr[0];
+                for (int j = jStart; j <= jEnd; j++)
+                {
+                    int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+                    int del = prev[j] + 1;
+                    int ins = curr[j - 1] + 1;
+                    int sub = prev[j - 1] + cost;
+
+                    int best = del < ins ? del : ins;
+                    if (sub < best) best = sub;
+                    curr[j] = best;
+                    if (best < rowMin) rowMin = best;
+                }
+
+                if (rowMin > maxEdits)
+                    return maxEdits + 1;
+
+                int[] tmp = prev;
+                prev = curr;
+                curr = tmp;
+            }
+
+            return prev[m];
+        }
+        public void createSingleSMFile(
+            IEnumerable<Beatmap> diffs,
+            bool isPackWithDifferentAudios = false,
+            ProgressForm progress = null,
+            int groupIdx = 1,
+            int totalGroups = 1)
         {
             //Create a new smFile ready to use
             smFile file = new smFile();
@@ -112,19 +268,23 @@ namespace OMtoSMConverter
             }
 
             //Inform user of progress
-            string progress = file.AllDiffs.Count().ToString() + " osu!mania beatmaps determined.";
-            boxInform(progress);
+            string progMsg = file.AllDiffs.Count().ToString() + " osu!mania beatmaps determined.";
+            boxInform(progMsg);
 
             //Convert all diffs
             foreach (Beatmap diff in file.AllDiffs)
             {
-                boxInform("Converting: " + diff.oMetadata["Version"]);
+                string diffName = diff.oMetadata["Version"];
+                boxInform("Converting: " + diffName);
+                if (progress != null)
+                    progress.ReportPhase("Converting difficulty: " + diffName);
+
                 if (diff.smKeyType() != "")
                 {
                     file.hasSubstamce = true;
                     Thread converterThread = new Thread(() => diff.fillSMfromOSU());
                     converterThread.Start();
-                    while (converterThread.IsAlive);
+                    while (converterThread.IsAlive) Thread.Sleep(1);
                 }
                 else
                 {
@@ -134,11 +294,14 @@ namespace OMtoSMConverter
 
             //Write to file
             boxInform("Exporting the Stepmania files, copying the mp3s might take a while...");
+            if (progress != null)
+                progress.ReportPhase("Exporting StepMania files and audio...");
+
             file.SetHeaderData(0, isPackWithDifferentAudios);
             file.writeEverythingToFolder(this);
 
-            //Thread fileCopyThread = new Thread(() => file.writeEverythingToFolder());
-            //fileCopyThread.Start();
+            if (progress != null)
+                progress.ReportProgress(groupIdx, totalGroups, "Completed: " + file.HeaderData[smSetting.TITLE]);
 
             //Inform of Completion
             boxInform("File complete!");
@@ -162,22 +325,48 @@ namespace OMtoSMConverter
             string[] allDroppedFiles = (string[])data;
             boxInform(allDroppedFiles.Count().ToString() + " files dropped.");
 
-            processDroppedPaths(allDroppedFiles);
+            ProgressForm progressForm = new ProgressForm();
+            progressForm.Shown += (s, ev) =>
+            {
+                Thread worker = new Thread(() =>
+                {
+                    Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+                    Thread.CurrentThread.CurrentUICulture = CultureInfo.InvariantCulture;
+                    try
+                    {
+                        processDroppedPaths(allDroppedFiles, progressForm);
+                    }
+                    catch (Exception ex)
+                    {
+                        boxInform("Error during conversion: " + ex.Message);
+                    }
+                    finally
+                    {
+                        progressForm.CompleteAndClose();
+                    }
+                });
+                worker.IsBackground = true;
+                worker.Start();
+            };
+
+            progressForm.ShowDialog(this);
         }
 
-        public void processDroppedPaths(string[] allDroppedFiles)
+        public void processDroppedPaths(string[] allDroppedFiles, ProgressForm progress = null)
         {
             List<string> osuInputs = new List<string>();
             bool convertedAnySm = false;
 
             foreach (string path in allDroppedFiles)
             {
+                if (progress != null && progress.IsCancelled) break;
+
                 if (File.Exists(path))
                 {
                     if (path.EndsWith(".sm", StringComparison.OrdinalIgnoreCase) ||
                         path.EndsWith(".ssc", StringComparison.OrdinalIgnoreCase))
                     {
-                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg));
+                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg), progress);
                         convertedAnySm = true;
                     }
                     else
@@ -193,7 +382,7 @@ namespace OMtoSMConverter
 
                     if (hasTopSimfile)
                     {
-                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg));
+                        SmToOsuConverter.ConvertSingleChart(path, msg => boxInform(msg), progress);
                         convertedAnySm = true;
                         continue;
                     }
@@ -208,7 +397,7 @@ namespace OMtoSMConverter
 
                     if (nestedSimCount > 0 && nestedSimCount >= osuCount)
                     {
-                        SmToOsuConverter.ConvertPack(path, msg => boxInform(msg));
+                        SmToOsuConverter.ConvertPack(path, msg => boxInform(msg), progress);
                         convertedAnySm = true;
                     }
                     else
@@ -218,13 +407,16 @@ namespace OMtoSMConverter
                 }
             }
 
-            if (osuInputs.Count > 0)
+            if (osuInputs.Count > 0 && (progress == null || !progress.IsCancelled))
             {
+                if (progress != null)
+                    progress.ReportPhase("Scanning osu! files...");
+
                 //Search all directories for files and remove all directories
                 HashSet<string> allFoundFiles = foundFiles(osuInputs.ToArray());
 
                 //Begin processing the files
-                processOsuFiles(allFoundFiles);
+                processOsuFiles(allFoundFiles, progress);
             }
             else if (convertedAnySm)
             {
@@ -258,6 +450,11 @@ namespace OMtoSMConverter
             Console.WriteLine(progress);
             if (outBox != null)
             {
+                if (outBox.InvokeRequired)
+                {
+                    try { outBox.BeginInvoke(new Action<string, bool>(boxInform), progress, verbose); } catch { }
+                    return;
+                }
                 try
                 {
                     outBox.Items.Add(progress);
