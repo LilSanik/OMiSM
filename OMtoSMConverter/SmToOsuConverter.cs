@@ -678,20 +678,20 @@ namespace OMtoSMConverter
                 safeOszName = "ConvertedPack";
 
             string oszPath = Path.Combine(exeDir, safeOszName + ".osz");
-            string tempDir = Path.Combine(Path.GetTempPath(), "om_" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            if (oszPath.Length > 240)
+            if (oszPath.Length > 235)
             {
-                int maxBase = Math.Max(8, 240 - exeDir.Length - 5);
+                int maxBase = Math.Max(8, 235 - exeDir.Length - 5);
                 if (safeOszName.Length > maxBase)
                     safeOszName = safeOszName.Substring(0, maxBase).Trim();
                 oszPath = Path.Combine(exeDir, safeOszName + ".osz");
             }
-            Directory.CreateDirectory(tempDir);
+            string tempOszPath = oszPath + ".tmp";
 
-            int totalSteps = charts.Count + 1;
+            int totalSteps = charts.Count;
             if (progress != null)
                 progress.ResetForNewTask(oszBaseName, totalSteps);
 
+            bool success = false;
             try
             {
                 // Count charts per source simfile to know if a single simfile has multiple difficulties
@@ -707,45 +707,50 @@ namespace OMtoSMConverter
                 Dictionary<string, string> copiedAssets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> usedDestNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> usedVersions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int osuWrittenCount = 0;
 
-                int chartIdx = 0;
-                foreach (ParsedChart chart in charts)
+                using (FileStream zipStream = new FileStream(tempOszPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+                using (ZipArchive archive = new ZipArchive(zipStream, ZipArchiveMode.Create, false, Encoding.UTF8))
                 {
-                    if (progress != null && progress.IsCancelled)
+                    Encoding utf8NoBom = new UTF8Encoding(false);
+                    int chartIdx = 0;
+                    foreach (ParsedChart chart in charts)
                     {
-                        log("Conversion cancelled by user.");
-                        return;
-                    }
+                        if (progress != null && progress.IsCancelled)
+                        {
+                            log("Conversion cancelled by user.");
+                            return;
+                        }
 
-                    chartIdx++;
+                        chartIdx++;
 
-                    // Resolve audio file
-                    string srcAudio = ResolveAssetPath(chart.SourceDir, chart.AudioFile);
-                    if (string.IsNullOrEmpty(srcAudio))
-                    {
-                        srcAudio = FindFallbackAudio(chart.SourceDir);
-                    }
+                        // Resolve audio file
+                        string srcAudio = ResolveAssetPath(chart.SourceDir, chart.AudioFile);
+                        if (string.IsNullOrEmpty(srcAudio))
+                        {
+                            srcAudio = FindFallbackAudio(chart.SourceDir);
+                        }
 
-                    string destAudioName = "audio.ogg";
-                    double lagMs = 19.0; // Default BASS baseline
-                    if (!string.IsNullOrEmpty(srcAudio) && File.Exists(srcAudio))
-                    {
-                        lagMs = AudioOffsetDetector.GetEngineLagMs(srcAudio);
-                        destAudioName = StageAsset(srcAudio, tempDir, isPack ? chartIdx : 0, copiedAssets, usedDestNames);
-                    }
+                        string destAudioName = "audio.ogg";
+                        double lagMs = 19.0; // Default BASS baseline
+                        if (!string.IsNullOrEmpty(srcAudio) && File.Exists(srcAudio))
+                        {
+                            lagMs = AudioOffsetDetector.GetEngineLagMs(srcAudio);
+                            destAudioName = StageAssetToZip(srcAudio, archive, isPack ? chartIdx : 0, copiedAssets, usedDestNames);
+                        }
 
-                    // Resolve background file: #BACKGROUND -> bg/background image in folder -> #BANNER
-                    string srcBg = ResolveAssetPath(chart.SourceDir, chart.BackgroundFile);
-                    if (string.IsNullOrEmpty(srcBg))
-                        srcBg = FindFallbackBackground(chart.SourceDir);
-                    if (string.IsNullOrEmpty(srcBg))
-                        srcBg = ResolveAssetPath(chart.SourceDir, chart.BannerFile);
+                        // Resolve background file: #BACKGROUND -> bg/background/dimension-classified image -> #BANNER
+                        string srcBg = ResolveAssetPath(chart.SourceDir, chart.BackgroundFile);
+                        if (string.IsNullOrEmpty(srcBg))
+                            srcBg = FindFallbackBackground(chart.SourceDir);
+                        if (string.IsNullOrEmpty(srcBg))
+                            srcBg = ResolveAssetPath(chart.SourceDir, chart.BannerFile);
 
-                    string destBgName = "";
-                    if (!string.IsNullOrEmpty(srcBg) && File.Exists(srcBg))
-                    {
-                        destBgName = StageAsset(srcBg, tempDir, isPack ? chartIdx : 0, copiedAssets, usedDestNames);
-                    }
+                        string destBgName = "";
+                        if (!string.IsNullOrEmpty(srcBg) && File.Exists(srcBg))
+                        {
+                            destBgName = StageAssetToZip(srcBg, archive, isPack ? chartIdx : 0, copiedAssets, usedDestNames);
+                        }
 
                     // Compute exact osu! start time in ms (inverse of osu! -> SM), rounded to integer ms
                     // so osu! TimingPoints and integer HitObjects share the exact same snap grid.
@@ -852,19 +857,26 @@ namespace OMtoSMConverter
                         osuTps,
                         hitObjects);
 
-                    string osuFileName = Form1.filenameSanitize(
-                        string.Format("{0} - {1} ({2}) [{3}].osu", osuArtist, osuTitle, osuCreator, version));
-                    if (osuFileName.Length > 140 || Path.Combine(tempDir, osuFileName).Length > 240)
-                    {
-                        osuFileName = Form1.filenameSanitize(string.Format("{0:D3} [{1}].osu", chartIdx, version));
-                        if (osuFileName.Length > 140 || Path.Combine(tempDir, osuFileName).Length > 240)
-                            osuFileName = string.Format("chart_{0:D4}.osu", chartIdx);
+                        string osuFileName = Form1.filenameSanitize(
+                            string.Format("{0} - {1} ({2}) [{3}].osu", osuArtist, osuTitle, osuCreator, version));
+                        if (osuFileName.Length > 150)
+                        {
+                            osuFileName = Form1.filenameSanitize(string.Format("{0:D3} [{1}].osu", chartIdx, version));
+                            if (osuFileName.Length > 150)
+                                osuFileName = string.Format("chart_{0:D4}.osu", chartIdx);
+                        }
+
+                        ZipArchiveEntry osuEntry = archive.CreateEntry(osuFileName, CompressionLevel.Fastest);
+                        using (Stream entryStream = osuEntry.Open())
+                        {
+                            byte[] osuBytes = utf8NoBom.GetBytes(osuContent);
+                            entryStream.Write(osuBytes, 0, osuBytes.Length);
+                        }
+                        osuWrittenCount++;
+
+                        if (progress != null)
+                            progress.ReportProgress(chartIdx, totalSteps, string.Format("Converted chart: {0}", version));
                     }
-
-                    File.WriteAllText(Path.Combine(tempDir, osuFileName), osuContent, Encoding.UTF8);
-
-                    if (progress != null)
-                        progress.ReportProgress(chartIdx, totalSteps, string.Format("Converted chart: {0}", version));
                 }
 
                 if (progress != null && progress.IsCancelled)
@@ -873,19 +885,17 @@ namespace OMtoSMConverter
                     return;
                 }
 
-                if (Directory.GetFiles(tempDir, "*.osu").Length == 0)
+                if (osuWrittenCount == 0)
                 {
                     log("No valid .osu files were generated.");
                     return;
                 }
 
-                if (progress != null)
-                    progress.ReportProgress(charts.Count, totalSteps, "Packaging .osz archive (please wait)...");
-
                 if (File.Exists(oszPath))
                     File.Delete(oszPath);
 
-                ZipFile.CreateFromDirectory(tempDir, oszPath, CompressionLevel.Optimal, false);
+                File.Move(tempOszPath, oszPath);
+                success = true;
 
                 if (progress != null)
                     progress.ReportProgress(totalSteps, totalSteps, "Completed: " + Path.GetFileName(oszPath));
@@ -894,12 +904,15 @@ namespace OMtoSMConverter
             }
             finally
             {
-                try
+                if (!success)
                 {
-                    if (Directory.Exists(tempDir))
-                        Directory.Delete(tempDir, true);
+                    try
+                    {
+                        if (File.Exists(tempOszPath))
+                            File.Delete(tempOszPath);
+                    }
+                    catch { }
                 }
-                catch { }
             }
         }
 
@@ -1106,9 +1119,9 @@ namespace OMtoSMConverter
             return null;
         }
 
-        private static string StageAsset(
+        private static string StageAssetToZip(
             string srcPath,
-            string tempDir,
+            ZipArchive archive,
             int packPrefixIdx,
             Dictionary<string, string> copiedAssets,
             HashSet<string> usedDestNames)
@@ -1125,7 +1138,7 @@ namespace OMtoSMConverter
             string nameNoExt = Path.GetFileNameWithoutExtension(destName);
             string ext = Path.GetExtension(destName);
 
-            int maxNameLen = Math.Max(12, 235 - tempDir.Length - ext.Length);
+            int maxNameLen = 140;
             if (nameNoExt.Length > maxNameLen)
             {
                 nameNoExt = nameNoExt.Substring(0, maxNameLen).Trim();
@@ -1139,7 +1152,18 @@ namespace OMtoSMConverter
                 dup++;
             }
 
-            File.Copy(srcPath, Path.Combine(tempDir, destName), true);
+            string extLower = ext.ToLowerInvariant();
+            CompressionLevel level = (extLower == ".wav" || extLower == ".bmp")
+                ? CompressionLevel.Fastest
+                : CompressionLevel.NoCompression;
+
+            ZipArchiveEntry entry = archive.CreateEntry(destName, level);
+            using (Stream entryStream = entry.Open())
+            using (FileStream fs = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536))
+            {
+                fs.CopyTo(entryStream, 65536);
+            }
+
             copiedAssets[srcPath] = destName;
             usedDestNames.Add(destName);
             return destName;
