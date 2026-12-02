@@ -102,8 +102,8 @@ namespace OMtoSMConverter
                 {
                     Beatmap srcMap = Beatmap.getRawOsuFile(_sourcePath);
                     Beatmap dstMap = Beatmap.getRawOsuFile(_destPath);
-                    dstMap.copyHitsounds(srcMap, _chkStoryboard.IsChecked == true);
-                    dstMap.writeOsuFile();
+                    dstMap.copyHS(srcMap, _chkStoryboard.IsChecked == true);
+                    dstMap.writeOut(Path.GetDirectoryName(_destPath));
                     _lblStatus.Text = "Hitsounds copied successfully!";
                 }
                 catch (Exception ex)
