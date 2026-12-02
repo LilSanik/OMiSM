@@ -67,6 +67,7 @@ namespace OMtoSMConverter
         /// </summary>
         public static void EnsureBassLoaded()
         {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
             if (_bassLoaded) return;
             lock (_bassLock)
             {
@@ -254,31 +255,34 @@ namespace OMtoSMConverter
                 return true;
             }
 
-            // 2. If not standard MP3 or native analysis failed, fall back to embedded BASS
-            try
+            // 2. If not standard MP3 or native analysis failed, fall back to embedded BASS (Windows only)
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
             {
-                BASS_Init(0, 44100, 0, IntPtr.Zero, IntPtr.Zero);
-                uint flags = BASS_STREAM_DECODE | BASS_SAMPLE_FLOAT | BASS_UNICODE;
-                uint handle = BASS_StreamCreateFile(false, audioPath, 0, 0, flags);
-                if (handle != 0)
+                try
                 {
-                    try
+                    BASS_Init(0, 44100, 0, IntPtr.Zero, IntPtr.Zero);
+                    uint flags = BASS_STREAM_DECODE | BASS_SAMPLE_FLOAT | BASS_UNICODE;
+                    uint handle = BASS_StreamCreateFile(false, audioPath, 0, 0, flags);
+                    if (handle != 0)
                     {
-                        BASS_CHANNELINFO info = new BASS_CHANNELINFO();
-                        if (BASS_ChannelGetInfo(handle, ref info) && info.freq > 0)
+                        try
                         {
-                            sampleRate = (int)info.freq;
-                            lagMs = (sampleRate == 48000) ? 76.0 : 69.0;
-                            return true;
+                            BASS_CHANNELINFO info = new BASS_CHANNELINFO();
+                            if (BASS_ChannelGetInfo(handle, ref info) && info.freq > 0)
+                            {
+                                sampleRate = (int)info.freq;
+                                lagMs = (sampleRate == 48000) ? 76.0 : 69.0;
+                                return true;
+                            }
+                        }
+                        finally
+                        {
+                            BASS_StreamFree(handle);
                         }
                     }
-                    finally
-                    {
-                        BASS_StreamFree(handle);
-                    }
                 }
+                catch { }
             }
-            catch { }
 
             // Default fallback
             lagMs = 69.0;

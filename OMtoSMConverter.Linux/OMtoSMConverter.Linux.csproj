@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <AssemblyName>OMtoSMConverter</AssemblyName>
+    <RootNamespace>OMtoSMConverter</RootNamespace>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\OMtoSMConverter\AudioOffsetDetector.cs" Link="Core\AudioOffsetDetector.cs" />
+    <Compile Include="..\OMtoSMConverter\IConversionProgress.cs" Link="Core\IConversionProgress.cs" />
+    <Compile Include="..\OMtoSMConverter\OsuToSmCore.cs" Link="Core\OsuToSmCore.cs" />
+    <Compile Include="..\OMtoSMConverter\SmToOsuConverter.cs" Link="Core\SmToOsuConverter.cs" />
+  </ItemGroup>
+</Project>

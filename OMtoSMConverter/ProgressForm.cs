@@ -9,7 +9,7 @@ namespace OMtoSMConverter
     /// Audacity-style progress dialog displaying a green progress bar, current action status,
     /// elapsed time, and estimated remaining time. Resets cleanly for each pack/chart in a batch.
     /// </summary>
-    public class ProgressForm : Form
+    public class ProgressForm : Form, IConversionProgress
     {
         private readonly Label _lblHeader;
         private readonly Label _lblStatus;

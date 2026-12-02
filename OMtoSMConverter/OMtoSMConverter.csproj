@@ -79,6 +79,8 @@
       <DependentUpon>Form2.cs</DependentUpon>
     </Compile>
     <Compile Include="AudioOffsetDetector.cs" />
+    <Compile Include="IConversionProgress.cs" />
+    <Compile Include="OsuToSmCore.cs" />
     <Compile Include="SmToOsuConverter.cs" />
     <Compile Include="ProgressForm.cs">
       <SubType>Form</SubType>

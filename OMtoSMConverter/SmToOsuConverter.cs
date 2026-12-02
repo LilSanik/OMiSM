@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -74,7 +73,7 @@ namespace OMtoSMConverter
         /// <summary>
         /// Converts a single StepMania/Etterna chart folder (or .sm/.ssc file) into an individual .osz file.
         /// </summary>
-        public static void ConvertSingleChart(string chartPath, Action<string> log, ProgressForm progress = null)
+        public static void ConvertSingleChart(string chartPath, Action<string> log, IConversionProgress progress = null)
         {
             string chartDir = Directory.Exists(chartPath) ? chartPath : Path.GetDirectoryName(chartPath);
             if (progress != null) progress.ResetForNewTask(new DirectoryInfo(chartDir).Name, 1);
@@ -113,7 +112,7 @@ namespace OMtoSMConverter
         /// Converts an entire Etterna/StepMania pack folder into a single .osz where every chart
         /// becomes a difficulty named "ChartTitle (Credit)".
         /// </summary>
-        public static void ConvertPack(string packDir, Action<string> log, ProgressForm progress = null)
+        public static void ConvertPack(string packDir, Action<string> log, IConversionProgress progress = null)
         {
             string packName = new DirectoryInfo(packDir).Name;
             if (progress != null) progress.ResetForNewTask(packName, 1);
@@ -670,10 +669,10 @@ namespace OMtoSMConverter
             bool isPack,
             string packTitle,
             Action<string> log,
-            ProgressForm progress = null)
+            IConversionProgress progress = null)
         {
             string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".";
-            string safeOszName = Form1.filenameSanitize(oszBaseName).Trim();
+            string safeOszName = SanitizeFileName(oszBaseName).Trim();
             if (string.IsNullOrWhiteSpace(safeOszName))
                 safeOszName = "ConvertedPack";
 
@@ -857,11 +856,11 @@ namespace OMtoSMConverter
                         osuTps,
                         hitObjects);
 
-                        string osuFileName = Form1.filenameSanitize(
+                        string osuFileName = SanitizeFileName(
                             string.Format("{0} - {1} ({2}) [{3}].osu", osuArtist, osuTitle, osuCreator, version));
                         if (osuFileName.Length > 150)
                         {
-                            osuFileName = Form1.filenameSanitize(string.Format("{0:D3} [{1}].osu", chartIdx, version));
+                            osuFileName = SanitizeFileName(string.Format("{0:D3} [{1}].osu", chartIdx, version));
                             if (osuFileName.Length > 150)
                                 osuFileName = string.Format("chart_{0:D4}.osu", chartIdx);
                         }
@@ -1099,24 +1098,96 @@ namespace OMtoSMConverter
                     continue;
                 }
 
-                try
+                int width, height;
+                if (TryGetImageDimensions(f, out width, out height))
                 {
-                    using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                    using (Image img = Image.FromStream(fs, false, false))
+                    // Skip wide banner aspect ratios (> 2:1) unless very tall, matching Etterna's banner vs BG heuristic
+                    if (width >= 320 && height >= 240)
                     {
-                        // Skip wide banner aspect ratios (> 2:1) unless very tall, matching Etterna's banner vs BG heuristic
-                        if (img.Width >= 320 && img.Height >= 240)
-                        {
-                            double aspect = (double)img.Width / img.Height;
-                            if (aspect <= 2.0 || img.Height >= 360)
-                                return f;
-                        }
+                        double aspect = (double)width / height;
+                        if (aspect <= 2.0 || height >= 360)
+                            return f;
                     }
                 }
-                catch { }
             }
 
             return null;
+        }
+
+        private static string SanitizeFileName(string bad)
+        {
+            if (string.IsNullOrEmpty(bad)) return "";
+            return string.Join("_", bad.Split(Path.GetInvalidFileNameChars()));
+        }
+
+        private static bool TryGetImageDimensions(string path, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (BinaryReader br = new BinaryReader(fs))
+                {
+                    byte[] hdr = br.ReadBytes(24);
+                    if (hdr.Length < 10) return false;
+
+                    // PNG: 89 50 4E 47 0D 0A 1A 0A, IHDR width/height at offsets 16..23 (big-endian)
+                    if (hdr.Length >= 24 && hdr[0] == 0x89 && hdr[1] == 0x50 && hdr[2] == 0x4E && hdr[3] == 0x47)
+                    {
+                        width = (hdr[16] << 24) | (hdr[17] << 16) | (hdr[18] << 8) | hdr[19];
+                        height = (hdr[20] << 24) | (hdr[21] << 16) | (hdr[22] << 8) | hdr[23];
+                        return width > 0 && height > 0;
+                    }
+
+                    // BMP: 'BM', width/height at offsets 18..25 (little-endian)
+                    if (hdr[0] == 0x42 && hdr[1] == 0x4D)
+                    {
+                        fs.Seek(18, SeekOrigin.Begin);
+                        width = br.ReadInt32();
+                        height = Math.Abs(br.ReadInt32());
+                        return width > 0 && height > 0;
+                    }
+
+                    // JPEG: FF D8
+                    if (hdr[0] == 0xFF && hdr[1] == 0xD8)
+                    {
+                        fs.Seek(2, SeekOrigin.Begin);
+                        while (fs.Position < fs.Length)
+                        {
+                            int markerPrefix = fs.ReadByte();
+                            if (markerPrefix != 0xFF) break;
+                            int marker = fs.ReadByte();
+                            while (marker == 0xFF) marker = fs.ReadByte();
+                            if (marker < 0 || marker == 0xD9 || marker == 0xDA) break;
+                            if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+
+                            int hi = fs.ReadByte();
+                            int lo = fs.ReadByte();
+                            if (hi < 0 || lo < 0) break;
+                            int segLen = (hi << 8) | lo;
+                            if (segLen < 2) break;
+
+                            if ((marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7) ||
+                                (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF))
+                            {
+                                fs.ReadByte(); // precision
+                                int hHi = fs.ReadByte();
+                                int hLo = fs.ReadByte();
+                                int wHi = fs.ReadByte();
+                                int wLo = fs.ReadByte();
+                                if (wLo < 0) break;
+                                height = (hHi << 8) | hLo;
+                                width = (wHi << 8) | wLo;
+                                return width > 0 && height > 0;
+                            }
+                            fs.Seek(segLen - 2, SeekOrigin.Current);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static string StageAssetToZip(
@@ -1130,7 +1201,7 @@ namespace OMtoSMConverter
             if (copiedAssets.TryGetValue(srcPath, out existingDest))
                 return existingDest;
 
-            string origName = Form1.filenameSanitize(Path.GetFileName(srcPath));
+            string origName = SanitizeFileName(Path.GetFileName(srcPath));
             string destName = (packPrefixIdx > 0)
                 ? string.Format("{0:D3}_{1}", packPrefixIdx, origName)
                 : origName;
