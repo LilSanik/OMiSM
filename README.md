@@ -3,18 +3,19 @@
 A modern, enhanced fork of [BilliumMoto/OMiSM](https://github.com/BilliumMoto/OMiSM) with **bidirectional conversion between osu!mania and StepMania / Etterna** (`.osu`/`.osz` ↔ `.sm`/`.ssc`), featuring automatic audio offset compensation, `.osz` pack bundling, intelligent multi-difficulty packaging, scroll velocity normalization, and Etterna-accurate background extraction.
 
 [![Latest Release](https://img.shields.io/github/v/release/LilSanik/OMiSM?include_prereleases&label=Latest%20Release)](https://github.com/LilSanik/OMiSM/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-blue.svg)](https://github.com/LilSanik/OMiSM/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64-blue.svg)](https://github.com/LilSanik/OMiSM/releases)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ---
 
 ## Download
 
-Get the single, portable standalone executable from the Releases page:
+Get the portable standalone binaries from the Releases page:
 
-**[Download Latest Release (OMtoSMConverter.exe)](https://github.com/LilSanik/OMiSM/releases/latest)**
+* **Windows (x64)**: **[`OMtoSMConverter.exe`](https://github.com/LilSanik/OMiSM/releases/latest)**
+* **Linux (x64 GUI)**: **[`OMtoSMConverter-linux-x64`](https://github.com/LilSanik/OMiSM/releases/latest)** (`chmod +x OMtoSMConverter-linux-x64 && ./OMtoSMConverter-linux-x64`)
 
-*No installation required. Zero external dependencies (BASS is embedded directly into the executable).*
+*No installation required. Zero external dependencies (self-contained single-file executables).*
 
 ---
 
@@ -75,16 +76,17 @@ OMtoSMConverter.exe "D:\Games\Etterna\Songs\MyPack"
 
 ## Building from Source
 
-Requirements:
-* Windows 7 SP1 or newer (x64)
-* Visual Studio 2015+ or MSBuild (`.NET Framework 4.5.2`)
-
-To build with MSBuild:
+### Windows (WinForms, .NET Framework 4.5.2+)
 ```bat
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe OMtoSMConverter.sln /p:Configuration=Release
 ```
 
-The compiled standalone binary will be located in `OMtoSMConverter\bin\Release\OMtoSMConverter.exe`.
+### Linux (Avalonia UI, .NET 8 SDK)
+```bash
+dotnet publish OMtoSMConverter.Linux/OMtoSMConverter.Linux.csproj \
+  -c Release -r linux-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish-linux
+```
 
 ---
 
