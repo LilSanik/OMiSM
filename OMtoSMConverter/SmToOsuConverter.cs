@@ -671,7 +671,7 @@ namespace OMtoSMConverter
             Action<string> log,
             IConversionProgress progress = null)
         {
-            string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".";
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory ?? ".";
             string safeOszName = SanitizeFileName(oszBaseName).Trim();
             if (string.IsNullOrWhiteSpace(safeOszName))
                 safeOszName = "ConvertedPack";

@@ -16,7 +16,6 @@ namespace OMtoSMConverter
         private string _destPath = "";
         private readonly TextBlock _lblSource;
         private readonly TextBlock _lblDest;
-        private readonly CheckBox _chkStoryboard;
         private readonly TextBlock _lblStatus;
 
         public HitsoundCopierWindow()
@@ -81,7 +80,6 @@ namespace OMtoSMConverter
                 }
             });
 
-            _chkStoryboard = new CheckBox { Content = "Copy unused hitsounds to Storyboard" };
             _lblStatus = new TextBlock { Text = "", Foreground = Brushes.DarkGreen };
 
             Button btnCopy = new Button
@@ -100,10 +98,12 @@ namespace OMtoSMConverter
                 }
                 try
                 {
+                    string folder = Path.GetDirectoryName(_destPath) ?? ".";
                     Beatmap srcMap = Beatmap.getRawOsuFile(_sourcePath);
                     Beatmap dstMap = Beatmap.getRawOsuFile(_destPath);
-                    dstMap.copyHS(srcMap, _chkStoryboard.IsChecked == true);
-                    dstMap.writeOut(Path.GetDirectoryName(_destPath));
+                    dstMap.backup(folder);
+                    dstMap.copyHS(srcMap);
+                    dstMap.writeOut(folder);
                     _lblStatus.Text = "Hitsounds copied successfully!";
                 }
                 catch (Exception ex)
@@ -119,7 +119,6 @@ namespace OMtoSMConverter
             };
             root.Children.Add(srcBox);
             root.Children.Add(dstBox);
-            root.Children.Add(_chkStoryboard);
             root.Children.Add(_lblStatus);
             root.Children.Add(btnCopy);
 

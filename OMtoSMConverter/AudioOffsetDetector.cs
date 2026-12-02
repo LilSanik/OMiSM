@@ -75,7 +75,7 @@ namespace OMtoSMConverter
 
                 try
                 {
-                    string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".";
+                    string exeDir = AppDomain.CurrentDomain.BaseDirectory ?? ".";
                     string localBass = Path.Combine(exeDir, "bass.dll");
 
                     if (File.Exists(localBass))

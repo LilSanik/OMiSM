@@ -254,7 +254,7 @@ namespace OMtoSMConverter
             string creditName = OsuToSmHelpers.FilenameSanitize(HeaderData[smSetting.CREDIT]);
 
             //Make new folder
-            string newFolder = Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location) ?? ".",
+            string newFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory ?? ".",
                 OsuToSmHelpers.DirnameSanitize(
                     (fileName) +
                      " (" +
