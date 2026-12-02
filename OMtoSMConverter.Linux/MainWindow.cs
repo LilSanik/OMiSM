@@ -8,6 +8,8 @@ using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -21,22 +23,74 @@ namespace OMtoSMConverter
         public MainWindow()
         {
             this.Title = "BilliumMoto's OM to SM Converter (LilSanik Offset Fix)";
-            this.Width = 560;
-            this.Height = 380;
+            this.Width = 580;
+            this.Height = 420;
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            Button btnFiles = new Button
+            {
+                Content = "Select File(s)...",
+                Padding = new Thickness(10, 6)
+            };
+            btnFiles.Click += OnSelectFilesClick;
+
+            Button btnFolder = new Button
+            {
+                Content = "Select Folder (Map / Pack)...",
+                Padding = new Thickness(10, 6)
+            };
+            btnFolder.Click += OnSelectFolderClick;
+
+            Button btnHitsounds = new Button
+            {
+                Content = "Hitsounds (H)",
+                Padding = new Thickness(10, 6)
+            };
+            btnHitsounds.Click += (s, e) => OpenHitsoundCopier();
+
+            Button btnClear = new Button
+            {
+                Content = "Clear (E)",
+                Padding = new Thickness(10, 6)
+            };
+            btnClear.Click += (s, e) => ClearLog();
+
+            StackPanel topBar = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Margin = new Thickness(8, 8, 8, 4)
+            };
+            topBar.Children.Add(btnFiles);
+            topBar.Children.Add(btnFolder);
+            topBar.Children.Add(btnHitsounds);
+            topBar.Children.Add(btnClear);
 
             _outBox = new ListBox
             {
-                Margin = new Thickness(8),
+                Margin = new Thickness(8, 4, 8, 8),
                 Background = Brushes.White,
                 Foreground = Brushes.Black
             };
 
-            this.Content = _outBox;
+            Grid rootGrid = new Grid
+            {
+                RowDefinitions = new RowDefinitions("Auto,*"),
+                Background = Brushes.Transparent
+            };
+            Grid.SetRow(topBar, 0);
+            Grid.SetRow(_outBox, 1);
+            rootGrid.Children.Add(topBar);
+            rootGrid.Children.Add(_outBox);
+
+            this.Content = rootGrid;
 
             DragDrop.SetAllowDrop(this, true);
-            this.AddHandler(DragDrop.DragOverEvent, OnDragOver);
-            this.AddHandler(DragDrop.DropEvent, OnDrop);
+            DragDrop.SetAllowDrop(rootGrid, true);
+            DragDrop.SetAllowDrop(_outBox, true);
+
+            this.AddHandler(DragDrop.DragOverEvent, OnDragOver, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
+            this.AddHandler(DragDrop.DropEvent, OnDrop, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
             this.KeyDown += OnKeyDown;
 
             BeginInstructions();
@@ -44,9 +98,21 @@ namespace OMtoSMConverter
 
         private void BeginInstructions()
         {
-            Log("Drag and drop .osu/.osz (to SM) or Etterna charts/packs (to .osz) here!");
+            Log("Drag and drop .osu/.osz (to SM) or Etterna charts/packs (to .osz) here, or use the buttons above!");
             Log("Press 'e' to clear this status box.");
             Log("Press 'h' to copy hitsounds");
+        }
+
+        private void ClearLog()
+        {
+            _outBox.Items.Clear();
+            BeginInstructions();
+        }
+
+        private void OpenHitsoundCopier()
+        {
+            HitsoundCopierWindow win = new HitsoundCopierWindow();
+            win.Show(this);
         }
 
         private void Log(string msg)
@@ -67,34 +133,120 @@ namespace OMtoSMConverter
         {
             if (e.Key == Key.E || e.Key == Key.Space)
             {
-                _outBox.Items.Clear();
-                BeginInstructions();
+                ClearLog();
             }
             else if (e.Key == Key.H)
             {
-                HitsoundCopierWindow win = new HitsoundCopierWindow();
-                win.Show(this);
+                OpenHitsoundCopier();
             }
         }
 
-        private void OnDragOver(object sender, DragEventArgs e)
+        private async void OnSelectFilesClick(object sender, RoutedEventArgs e)
         {
-            e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
-        }
+            if (this.StorageProvider == null) return;
 
-        private void OnDrop(object sender, DragEventArgs e)
-        {
-            var files = e.Data.GetFiles();
-            if (files == null) return;
+            FilePickerFileType supportedFilter = new FilePickerFileType("Supported Rhythm Files")
+            {
+                Patterns = new[] { "*.osu", "*.osz", "*.sm", "*.ssc" }
+            };
+
+            var files = await this.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select .osu, .osz, .sm, or .ssc file(s)",
+                AllowMultiple = true,
+                FileTypeFilter = new[] { supportedFilter, FilePickerFileTypes.All }
+            });
+
+            if (files == null || files.Count == 0) return;
 
             string[] paths = files
                 .Select(f => f.TryGetLocalPath())
                 .Where(p => !string.IsNullOrEmpty(p))
                 .ToArray();
 
-            if (paths.Length == 0) return;
+            if (paths.Length > 0)
+                StartConversion(paths);
+        }
 
-            Log(paths.Length + " files dropped.");
+        private async void OnSelectFolderClick(object sender, RoutedEventArgs e)
+        {
+            if (this.StorageProvider == null) return;
+
+            var folders = await this.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Select Chart or Pack Folder(s)",
+                AllowMultiple = true
+            });
+
+            if (folders == null || folders.Count == 0) return;
+
+            string[] paths = folders
+                .Select(f => f.TryGetLocalPath())
+                .Where(p => !string.IsNullOrEmpty(p))
+                .ToArray();
+
+            if (paths.Length > 0)
+                StartConversion(paths);
+        }
+
+        private void OnDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.Contains(DataFormats.Files) || e.Data.Contains("text/uri-list"))
+                e.DragEffects = DragDropEffects.Copy;
+            else
+                e.DragEffects = DragDropEffects.None;
+
+            e.Handled = true;
+        }
+
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            List<string> paths = new List<string>();
+
+            var files = e.Data.GetFiles();
+            if (files != null)
+            {
+                foreach (var f in files)
+                {
+                    string local = f.TryGetLocalPath();
+                    if (!string.IsNullOrEmpty(local))
+                        paths.Add(local);
+                }
+            }
+
+            // Fallback for X11 file managers (e.g. Thunar/XFCE) that send text/uri-list directly
+            if (paths.Count == 0 && e.Data.Contains("text/uri-list"))
+            {
+                object raw = e.Data.Get("text/uri-list");
+                string uriText = raw as string;
+                if (uriText == null && raw is byte[])
+                    uriText = System.Text.Encoding.UTF8.GetString((byte[])raw);
+
+                if (!string.IsNullOrWhiteSpace(uriText))
+                {
+                    foreach (string line in uriText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string trimmed = line.Trim();
+                        if (trimmed.StartsWith("#")) continue;
+                        try
+                        {
+                            Uri uri = new Uri(trimmed);
+                            if (uri.IsFile && !string.IsNullOrEmpty(uri.LocalPath))
+                                paths.Add(uri.LocalPath);
+                        }
+                        catch { }
+                    }
+                }
+            }
+
+            if (paths.Count == 0) return;
+            StartConversion(paths.ToArray());
+        }
+
+        private void StartConversion(string[] paths)
+        {
+            Log(paths.Length + " item(s) selected.");
 
             ProgressWindow progressWin = new ProgressWindow();
             progressWin.Opened += (s, ev) =>

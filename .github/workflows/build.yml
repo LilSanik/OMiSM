@@ -48,12 +48,15 @@ jobs:
             -o publish-linux
           mv publish-linux/OMtoSMConverter publish-linux/OMtoSMConverter-linux-x64
           chmod +x publish-linux/OMtoSMConverter-linux-x64
+          tar -C publish-linux -czf publish-linux/OMtoSMConverter-linux-x64.tar.gz OMtoSMConverter-linux-x64
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
           name: linux-build
-          path: publish-linux/OMtoSMConverter-linux-x64
+          path: |
+            publish-linux/OMtoSMConverter-linux-x64
+            publish-linux/OMtoSMConverter-linux-x64.tar.gz
 
   release:
     needs: [build-windows, build-linux]
@@ -78,4 +81,5 @@ jobs:
           files: |
             dist/OMtoSMConverter.exe
             dist/OMtoSMConverter-linux-x64
+            dist/OMtoSMConverter-linux-x64.tar.gz
           generate_release_notes: true
