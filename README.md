@@ -47,8 +47,8 @@ In the original converter, a hardcoded fudge factor was used, which caused chart
 ### 5. Smart Background Selection
 * When difficulties within an osu! mapset use different background images, the converter selects the background from the difficulty with the highest note count.
 
-### 6. 100% Self-Contained Portable Executable
-* `bass.dll` is embedded as an embedded resource and extracted dynamically at runtime to temporary storage, allowing the executable to run standalone anywhere without loose DLLs.
+### 6. 100% Pure C# Self-Contained Portable Executable
+* Runs standalone anywhere with zero external DLLs or native library extraction (pure managed audio header inspection).
 
 ---
 
