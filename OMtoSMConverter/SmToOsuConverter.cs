@@ -90,6 +90,7 @@ namespace OMtoSMConverter
             {
                 charts.AddRange(ParseSimfile(sim));
             }
+            charts = DeduplicateCharts(charts);
 
             if (charts.Count == 0)
             {
@@ -133,21 +134,31 @@ namespace OMtoSMConverter
                 }
 
                 List<string> simfiles = FindSimfilesInFolder(subDir);
+                List<ParsedChart> dirCharts = new List<ParsedChart>();
                 foreach (string sim in simfiles)
                 {
                     List<ParsedChart> parsed = ParseSimfile(sim);
                     if (parsed.Count > 0)
                     {
-                        allCharts.AddRange(parsed);
+                        dirCharts.AddRange(parsed);
                     }
+                }
+                if (dirCharts.Count > 0)
+                {
+                    allCharts.AddRange(DeduplicateCharts(dirCharts));
                 }
             }
 
             // Also check root in case any loose simfile is at root
             List<string> rootSimfiles = FindSimfilesInFolder(packDir);
+            List<ParsedChart> rootCharts = new List<ParsedChart>();
             foreach (string sim in rootSimfiles)
             {
-                allCharts.AddRange(ParseSimfile(sim));
+                rootCharts.AddRange(ParseSimfile(sim));
+            }
+            if (rootCharts.Count > 0)
+            {
+                allCharts.AddRange(DeduplicateCharts(rootCharts));
             }
 
             if (allCharts.Count == 0)
@@ -184,9 +195,40 @@ namespace OMtoSMConverter
             string[] smFiles = Directory.GetFiles(path, "*.sm", SearchOption.TopDirectoryOnly);
             if (smFiles.Length > 0)
             {
+                Array.Sort(smFiles, StringComparer.OrdinalIgnoreCase);
                 result.AddRange(smFiles);
             }
             return result;
+        }
+
+        private static List<ParsedChart> DeduplicateCharts(List<ParsedChart> charts)
+        {
+            List<ParsedChart> unique = new List<ParsedChart>(charts.Count);
+            HashSet<string> seenSignatures = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (ParsedChart c in charts)
+            {
+                string normNotes = NormalizeNotesSignature(c.NotesData);
+                string sig = c.KeyCount.ToString(CultureInfo.InvariantCulture) + "|" + normNotes;
+                if (seenSignatures.Add(sig))
+                {
+                    unique.Add(c);
+                }
+            }
+
+            return unique;
+        }
+
+        private static string NormalizeNotesSignature(string notesData)
+        {
+            if (string.IsNullOrEmpty(notesData)) return "";
+            StringBuilder sb = new StringBuilder(notesData.Length);
+            foreach (char ch in notesData)
+            {
+                if (!char.IsWhiteSpace(ch))
+                    sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         // ─── .sm / .ssc Parser ──────────────────────────────────────────────────
